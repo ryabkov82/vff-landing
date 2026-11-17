@@ -23,6 +23,9 @@ NEW_ORIGIN = b"https://vff.friends-connect.com"
 TEXT_SUFFIXES = {".html", ".xml", ".txt"}
 SKIP_DIRS = {".git", ".github", "build", "tests", "tools"}
 SKIP_FILES = {"Makefile", "README.md", ".gitignore"}
+VERIFICATION_NAME = "googlee4b3a31f9a174794.html"
+VERIFICATION_SOURCE = Path("tools/search-console") / VERIFICATION_NAME
+VERIFICATION_BODY = b"google-site-verification: googlee4b3a31f9a174794.html"
 
 
 def rewrite_bytes(data: bytes) -> bytes:
@@ -67,12 +70,27 @@ def build_alias_site(source: Path, output: Path) -> dict:
             copied += 1
     if copied == 0:
         raise SystemExit(f"no site files found in {source}")
+    _install_verification(source, output)
+    copied += 1
     return {
         "copied": copied,
         "rewritten": rewritten,
         "replacements": replacements,
         "output": output,
     }
+
+
+def _install_verification(source: Path, output: Path) -> None:
+    src = source / VERIFICATION_SOURCE
+    if not src.is_file():
+        raise SystemExit(f"missing Search Console file: {src}")
+    data = src.read_bytes()
+    if data != VERIFICATION_BODY:
+        raise SystemExit("Search Console file does not match the downloaded bytes")
+    dest = output / VERIFICATION_NAME
+    if dest.exists():
+        raise SystemExit(f"refusing to overwrite {dest}")
+    dest.write_bytes(data)
 
 
 def _require_safe_output(source: Path, output: Path) -> None:

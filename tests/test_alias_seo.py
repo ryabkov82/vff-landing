@@ -10,7 +10,13 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
-from tools.build_alias_site import OLD_ORIGIN, NEW_ORIGIN, build_alias_site
+from tools.build_alias_site import (
+    OLD_ORIGIN,
+    NEW_ORIGIN,
+    VERIFICATION_BODY,
+    VERIFICATION_NAME,
+    build_alias_site,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = OLD_ORIGIN.decode()
@@ -92,16 +98,23 @@ class AliasSeoTest(unittest.TestCase):
         self.assertIn(Path("sitemap.xml"), seen)
         self.assertNotIn(Path("Makefile"), seen)
         self.assertNotIn(Path("tools/build_alias_site.py"), seen)
+        self.assertIn(Path(VERIFICATION_NAME), seen)
         for relative in seen:
+            built = (self.output / relative).read_bytes()
+            if relative.name == VERIFICATION_NAME and relative.parent == Path("."):
+                self.assertEqual(built, VERIFICATION_BODY)
+                self.assertEqual(built, (ROOT / "tools/search-console" / VERIFICATION_NAME).read_bytes())
+                continue
             source = ROOT / relative
             original = source.read_bytes()
-            built = (self.output / relative).read_bytes()
             self.assertEqual(built, original.replace(OLD_ORIGIN, NEW_ORIGIN))
             if OLD_ORIGIN not in original:
                 self.assertEqual(built, original)
 
     def test_metadata_points_at_the_new_host_and_keeps_paths(self):
-        pages = sorted(self.output.rglob("*.html"))
+        pages = sorted(
+            path for path in self.output.rglob("*.html") if path.name != VERIFICATION_NAME
+        )
         self.assertGreaterEqual(len(pages), 30)
         for page in pages:
             source_text = (ROOT / page.relative_to(self.output)).read_text(encoding="utf-8")
@@ -171,7 +184,11 @@ class AliasSeoTest(unittest.TestCase):
             data = path.read_bytes()
             for token in FORBIDDEN:
                 self.assertNotIn(token.encode(), data, path)
-            source = ROOT / path.relative_to(self.output)
+            relative = path.relative_to(self.output)
+            if relative == Path(VERIFICATION_NAME):
+                self.assertEqual(data, VERIFICATION_BODY)
+                continue
+            source = ROOT / relative
             original = source.read_bytes()
             for marker in KEPT_MARKERS:
                 self.assertEqual(data.count(marker.encode()), original.count(marker.encode()), path)
@@ -180,6 +197,21 @@ class AliasSeoTest(unittest.TestCase):
         self.assertIn(OLD, (ROOT / "index.html").read_text(encoding="utf-8"))
         self.assertIn(OLD, (ROOT / "sitemap.xml").read_text(encoding="utf-8"))
         self.assertIn("Sitemap: https://vpn-for-friends.com/sitemap.xml", (ROOT / "robots.txt").read_text(encoding="utf-8"))
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("--exclude tools/", makefile)
+        self.assertIn("--exclude googlee4b3a31f9a174794.html", makefile)
+        alias = makefile.split("deploy-alias:", 1)[1].split("\n\ndry-run-alias-reserve:", 1)[0]
+        self.assertNotIn("--exclude googlee4b3a31f9a174794.html", alias)
+        self.assertIn("/var/www/vff-landing/", alias)
+        reserve = makefile.split("deploy-alias-reserve:", 1)[1].split("\n\ndeploy-reserve:", 1)[0]
+        self.assertIn("/var/www/vff-landing/", reserve)
+        self.assertIn("root@$(RESERVE_IP)", reserve)
+        self.assertIn('test "$$dest" != /var/www/mysite', reserve)
+        self.assertNotIn("$(RSYNC) ", reserve)
+        self.assertNotIn("--delete", reserve)
+        old_reserve = makefile.split("\ndeploy-reserve:", 1)[1].split("\n\ncheck:", 1)[0]
+        self.assertIn("$(REMOTE_DIR)", old_reserve)
+        self.assertNotIn("/var/www/vff-landing", old_reserve)
 
 
 if __name__ == "__main__":

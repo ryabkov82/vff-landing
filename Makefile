@@ -1,4 +1,5 @@
-# Production is ru-spb-3. Reserve is updated only by deploy-reserve / dry-run-reserve.
+# Production is ru-spb-3. deploy-reserve updates the old site at /var/www/mysite.
+# The new site is deploy-alias on production and deploy-alias-reserve on ru-msk-1.
 PRODUCTION_HOST ?= ru-spb-3
 PRODUCTION_IP ?= 138.124.76.133
 RESERVE_HOST ?= ru-msk-1
@@ -33,7 +34,8 @@ RSYNC_EXCLUDES = \
 	--exclude README.md \
 	--exclude build/ \
 	--exclude tools/ \
-	--exclude tests/
+	--exclude tests/ \
+	--exclude googlee4b3a31f9a174794.html
 
 ifeq ($(REMOTE_DIR),/var/www/mysite)
 else
@@ -44,7 +46,7 @@ else
 $(error ALIAS_DIR is fixed at /var/www/vff-landing.)
 endif
 
-.PHONY: guard build-alias dry-run dry-run-reserve dry-run-alias deploy deploy-reserve deploy-alias check check-alias check-seo
+.PHONY: guard build-alias dry-run dry-run-reserve dry-run-alias dry-run-alias-reserve dry-run-alias-both deploy deploy-reserve deploy-alias deploy-alias-reserve check check-alias check-seo
 
 guard:
 	@test -f index.html || (echo "index.html not found. Run make from repo root"; exit 1)
@@ -85,6 +87,25 @@ deploy-alias: build-alias
 	@test "$(SERVER)" = "$(PRODUCTION_HOST)" || (echo "make deploy-alias updates production only."; exit 1)
 	@test "$(ALIAS_DIR)" = "/var/www/vff-landing" || (echo "ALIAS_DIR must stay /var/www/vff-landing."; exit 1)
 	@test "$(DEPLOY_CONFIRM)" = "1" || (echo "Refusing to deploy the new site. Run make dry-run-alias, then make deploy-alias DEPLOY_CONFIRM=1."; exit 1)
+	$(RSYNC_ALIAS) --dry-run $(BUILD_DIR)/ $(SSH_TARGET):/var/www/vff-landing/
+	$(RSYNC_ALIAS) $(BUILD_DIR)/ $(SSH_TARGET):/var/www/vff-landing/
+	$(SSH) $(SSH_TARGET) 'dest=/var/www/vff-landing; test "$$dest" = /var/www/vff-landing; test "$$dest" != /var/www/mysite; chown -R www-data:www-data "$$dest" && find "$$dest" -type d -exec chmod 755 {} \; && find "$$dest" -type f -exec chmod 644 {} \;'
+
+dry-run-alias-reserve: SSH := $(RESERVE_SSH)
+dry-run-alias-reserve: SSH_TARGET := root@$(RESERVE_IP)
+dry-run-alias-reserve: build-alias
+	@test "$(ALIAS_DIR)" = "/var/www/vff-landing" || (echo "ALIAS_DIR must stay /var/www/vff-landing."; exit 1)
+	@test "$(REMOTE_DIR)" = "/var/www/mysite" || (echo "REMOTE_DIR must stay /var/www/mysite."; exit 1)
+	$(RSYNC_ALIAS) --dry-run $(BUILD_DIR)/ $(SSH_TARGET):/var/www/vff-landing/
+
+dry-run-alias-both: dry-run-alias dry-run-alias-reserve
+
+deploy-alias-reserve: SSH := $(RESERVE_SSH)
+deploy-alias-reserve: SSH_TARGET := root@$(RESERVE_IP)
+deploy-alias-reserve: build-alias
+	@test "$(ALIAS_DIR)" = "/var/www/vff-landing" || (echo "ALIAS_DIR must stay /var/www/vff-landing."; exit 1)
+	@test "$(REMOTE_DIR)" = "/var/www/mysite" || (echo "REMOTE_DIR must stay /var/www/mysite."; exit 1)
+	@test "$(DEPLOY_CONFIRM)" = "1" || (echo "Refusing to deploy the new site on $(RESERVE_HOST). Run make dry-run-alias-reserve, then make deploy-alias-reserve DEPLOY_CONFIRM=1."; exit 1)
 	$(RSYNC_ALIAS) --dry-run $(BUILD_DIR)/ $(SSH_TARGET):/var/www/vff-landing/
 	$(RSYNC_ALIAS) $(BUILD_DIR)/ $(SSH_TARGET):/var/www/vff-landing/
 	$(SSH) $(SSH_TARGET) 'dest=/var/www/vff-landing; test "$$dest" = /var/www/vff-landing; test "$$dest" != /var/www/mysite; chown -R www-data:www-data "$$dest" && find "$$dest" -type d -exec chmod 755 {} \; && find "$$dest" -type f -exec chmod 644 {} \;'

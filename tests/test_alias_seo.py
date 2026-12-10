@@ -13,9 +13,11 @@ from pathlib import Path
 from tools.build_alias_site import (
     OLD_ORIGIN,
     NEW_ORIGIN,
+    REFERRAL_SNIPPET,
     VERIFICATION_BODY,
     VERIFICATION_NAME,
     build_alias_site,
+    inject_referral_script,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,9 +109,10 @@ class AliasSeoTest(unittest.TestCase):
                 continue
             source = ROOT / relative
             original = source.read_bytes()
-            self.assertEqual(built, original.replace(OLD_ORIGIN, NEW_ORIGIN))
-            if OLD_ORIGIN not in original:
-                self.assertEqual(built, original)
+            expected = inject_referral_script(original.replace(OLD_ORIGIN, NEW_ORIGIN))
+            self.assertEqual(built, expected)
+            if relative.suffix.lower() == ".html" and b"</body>" in original:
+                self.assertEqual(built.count(REFERRAL_SNIPPET), 1, relative)
 
     def test_metadata_points_at_the_new_host_and_keeps_paths(self):
         pages = sorted(

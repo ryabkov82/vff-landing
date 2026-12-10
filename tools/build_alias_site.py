@@ -26,12 +26,19 @@ SKIP_FILES = {"Makefile", "README.md", ".gitignore"}
 VERIFICATION_NAME = "googlee4b3a31f9a174794.html"
 VERIFICATION_SOURCE = Path("tools/search-console") / VERIFICATION_NAME
 VERIFICATION_BODY = b"google-site-verification: googlee4b3a31f9a174794.html"
+REFERRAL_SNIPPET = b'<script src="/referral.js" defer></script>'
 
 
 def rewrite_bytes(data: bytes) -> bytes:
     if OLD_ORIGIN not in data:
         return data
     return data.replace(OLD_ORIGIN, NEW_ORIGIN)
+
+
+def inject_referral_script(data: bytes) -> bytes:
+    if b"</body>" not in data:
+        return data
+    return data.replace(b"</body>", REFERRAL_SNIPPET + b"</body>", 1)
 
 
 def build_alias_site(source: Path, output: Path) -> dict:
@@ -61,7 +68,7 @@ def build_alias_site(source: Path, output: Path) -> dict:
                 if count:
                     rewritten += 1
                     replacements += count
-                data = updated
+                data = inject_referral_script(updated)
             elif OLD_ORIGIN in data:
                 raise SystemExit(f"old origin is outside a text page: {src}")
             dest = output / relative_dir / name

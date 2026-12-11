@@ -7,6 +7,8 @@
 	var KEY = 'vff_referral_v1';
 	var TTL_MS = 30 * 24 * 60 * 60 * 1000;
 	var ref = '';
+	var memoryState = null;
+	var storageOK = true;
 
 	function validID(raw) {
 		var s = String(raw || '').trim();
@@ -15,39 +17,50 @@
 		return n >= 2 && n <= 2147483647 ? String(n) : '';
 	}
 
+	function decodeState(v) {
+		if (!v || typeof v.ts !== 'number' || Date.now() - v.ts > TTL_MS) return null;
+		var id = validID(v.id);
+		if (!id) return null;
+		return { id: id, ts: v.ts, status: v.status === 'valid' ? 'valid' : 'pending' };
+	}
+
 	function readState() {
-		try {
-			var raw = localStorage.getItem(KEY);
-			if (!raw) return null;
-			var v = JSON.parse(raw);
-			if (!v || typeof v.ts !== 'number' || Date.now() - v.ts > TTL_MS) {
-				localStorage.removeItem(KEY);
-				return null;
+		if (storageOK) {
+			try {
+				var raw = localStorage.getItem(KEY);
+				if (raw) {
+					var state = decodeState(JSON.parse(raw));
+					if (state) {
+						memoryState = state;
+						return state;
+					}
+					localStorage.removeItem(KEY);
+				}
+			} catch (e) {
+				storageOK = false;
 			}
-			var id = validID(v.id);
-			if (!id) {
-				localStorage.removeItem(KEY);
-				return null;
-			}
-			var status = v.status === 'valid' ? 'valid' : 'pending';
-			return { id: id, ts: v.ts, status: status };
-		} catch (e) {
-			return null;
 		}
+		return decodeState(memoryState);
 	}
 
 	function writeState(id, status, ts) {
+		memoryState = {
+			id: id,
+			ts: typeof ts === 'number' ? ts : Date.now(),
+			status: status === 'valid' ? 'valid' : 'pending'
+		};
+		if (!storageOK) return;
 		try {
-			localStorage.setItem(KEY, JSON.stringify({
-				id: id,
-				ts: typeof ts === 'number' ? ts : Date.now(),
-				status: status === 'valid' ? 'valid' : 'pending'
-			}));
-		} catch (e) {}
+			localStorage.setItem(KEY, JSON.stringify(memoryState));
+		} catch (e) {
+			storageOK = false;
+		}
 	}
 
 	function clearState() {
-		try { localStorage.removeItem(KEY); } catch (e) {}
+		memoryState = null;
+		if (!storageOK) return;
+		try { localStorage.removeItem(KEY); } catch (e) { storageOK = false; }
 	}
 
 	// null means the server could not confirm or reject the invitation

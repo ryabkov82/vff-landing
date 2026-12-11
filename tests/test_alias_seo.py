@@ -203,6 +203,9 @@ class AliasSeoTest(unittest.TestCase):
         self.assertIn("status === 'valid'", script)
         self.assertIn("verdict === null", script)
         self.assertIn("writeState(candidate, 'pending')", script)
+        self.assertIn('memoryState', script)
+        self.assertIn('storageOK = false', script)
+        self.assertIn('return decodeState(memoryState)', script)
 
     def test_sources_are_not_rewritten(self):
         self.assertIn(OLD, (ROOT / "index.html").read_text(encoding="utf-8"))

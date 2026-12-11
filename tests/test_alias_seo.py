@@ -196,6 +196,14 @@ class AliasSeoTest(unittest.TestCase):
             for marker in KEPT_MARKERS:
                 self.assertEqual(data.count(marker.encode()), original.count(marker.encode()), path)
 
+
+    def test_referral_script_uses_server_validation(self):
+        script = (ROOT / "referral.js").read_text(encoding="utf-8")
+        self.assertIn("/api/public/referral/check?ref=", script)
+        self.assertIn("status === 'valid'", script)
+        self.assertIn("verdict === null", script)
+        self.assertIn("writeState(candidate, 'pending')", script)
+
     def test_sources_are_not_rewritten(self):
         self.assertIn(OLD, (ROOT / "index.html").read_text(encoding="utf-8"))
         self.assertIn(OLD, (ROOT / "sitemap.xml").read_text(encoding="utf-8"))

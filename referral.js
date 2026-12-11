@@ -1,10 +1,12 @@
-/* VFF referral handoff. Keeps ?ref=<SHM user id> across the static landing
- * pages and passes it to /account and Telegram bot links. The server validates
- * the id; this script never treats it as trusted identity. */
+/* VFF referral handoff. Keeps the first server-validated ?ref=<SHM user id>
+ * across the static landing pages and passes it to /account and Telegram bot
+ * links. The server validates the id; this script never treats it as trusted
+ * identity. */
 (function () {
 	'use strict';
 	var KEY = 'vff_referral_v1';
 	var TTL_MS = 30 * 24 * 60 * 60 * 1000;
+	var ref = '';
 
 	function validID(raw) {
 		var s = String(raw || '').trim();
@@ -13,41 +15,82 @@
 		return n >= 2 && n <= 2147483647 ? String(n) : '';
 	}
 
-	function readStored() {
+	function readState() {
 		try {
 			var raw = localStorage.getItem(KEY);
-			if (!raw) return '';
+			if (!raw) return null;
 			var v = JSON.parse(raw);
 			if (!v || typeof v.ts !== 'number' || Date.now() - v.ts > TTL_MS) {
 				localStorage.removeItem(KEY);
-				return '';
+				return null;
 			}
-			return validID(v.id);
+			var id = validID(v.id);
+			if (!id) {
+				localStorage.removeItem(KEY);
+				return null;
+			}
+			var status = v.status === 'valid' ? 'valid' : 'pending';
+			return { id: id, ts: v.ts, status: status };
 		} catch (e) {
-			return '';
+			return null;
 		}
 	}
 
-	function currentRef() {
-		var params = new URLSearchParams(window.location.search);
-		var fromURL = validID(params.get('ref'));
-		var stored = readStored();
-		if (stored) return stored;
-		if (!fromURL) return '';
+	function writeState(id, status, ts) {
 		try {
-			localStorage.setItem(KEY, JSON.stringify({ id: fromURL, ts: Date.now() }));
+			localStorage.setItem(KEY, JSON.stringify({
+				id: id,
+				ts: typeof ts === 'number' ? ts : Date.now(),
+				status: status === 'valid' ? 'valid' : 'pending'
+			}));
 		} catch (e) {}
-		return fromURL;
 	}
 
-	var ref = currentRef();
-	if (!ref) return;
+	function clearState() {
+		try { localStorage.removeItem(KEY); } catch (e) {}
+	}
+
+	// null means the server could not confirm or reject the invitation
+	// (temporary SHM/network/rate-limit failure). It is never treated as invalid.
+	function checkInvitation(id) {
+		var controller = typeof AbortController === 'function' ? new AbortController() : null;
+		var timer = controller ? setTimeout(function () { controller.abort(); }, 5000) : null;
+		return fetch('/api/public/referral/check?ref=' + encodeURIComponent(id), {
+			method: 'GET',
+			headers: { 'Accept': 'application/json' },
+			cache: 'no-store',
+			credentials: 'same-origin',
+			signal: controller ? controller.signal : undefined
+		}).then(function (r) {
+			if (timer) clearTimeout(timer);
+			if (r.status === 200) {
+				return r.json().then(function (j) { return j && j.valid === true; });
+			}
+			return null;
+		}).catch(function () {
+			if (timer) clearTimeout(timer);
+			return null;
+		});
+	}
+
+	function urlReferralID() {
+		return validID(new URLSearchParams(window.location.search).get('ref'));
+	}
+
+	function originalHref(link) {
+		var original = link.getAttribute('data-vff-original-href');
+		if (original === null) {
+			original = link.getAttribute('href') || '';
+			if (original) link.setAttribute('data-vff-original-href', original);
+		}
+		return original || '';
+	}
 
 	function withRef(href) {
 		try {
 			var u = new URL(href, window.location.origin);
 			if (u.pathname === '/account' || u.pathname.indexOf('/account/') === 0) {
-				if (!u.searchParams.get('ref')) u.searchParams.set('ref', ref);
+				if (ref && !u.searchParams.get('ref')) u.searchParams.set('ref', ref);
 				return u.toString();
 			}
 			return href;
@@ -63,7 +106,7 @@
 			// Support accounts and news channels are not bots: never attach a
 			// referral start payload to them.
 			if (!/(^|_)bot$/i.test(u.pathname.replace(/^\/+/, ''))) return href;
-			if (u.searchParams.get('start')) return href;
+			if (u.searchParams.get('start') || !ref) return href;
 			u.searchParams.set('start', 'ref_' + ref);
 			return u.toString();
 		} catch (e) {
@@ -73,31 +116,75 @@
 
 	function rewrite(link) {
 		if (!link || !link.getAttribute) return;
-		if (link.dataset.vffRefApplied === '1') return;
-		var href = link.getAttribute('href') || '';
-		if (!href || href.charAt(0) === '#') return;
-		var next = href;
-		if (href.indexOf('/account') === 0 || href.indexOf('connect.vpn-for-friends.com/account') !== -1) {
-			next = withRef(href);
+		var original = originalHref(link);
+		if (!original || original.charAt(0) === '#') return;
+		var next = original;
+		if (original.indexOf('/account') === 0 || original.indexOf('connect.vpn-for-friends.com/account') !== -1) {
+			next = withRef(original);
 		}
-		if (href.indexOf('t.me/') !== -1 || href.indexOf('telegram.me/') !== -1) {
-			next = telegramWithRef(href);
+		if (original.indexOf('t.me/') !== -1 || original.indexOf('telegram.me/') !== -1) {
+			next = telegramWithRef(original);
 		}
-		if (next !== href) {
-			link.setAttribute('href', next);
-			link.dataset.vffRefApplied = '1';
-		}
+		if (link.getAttribute('href') !== next) link.setAttribute('href', next);
 	}
 
 	function rewriteAll(root) {
-		var links = (root || document).querySelectorAll('a[href]');
+		var links = (root || document).querySelectorAll('a[href], a[data-vff-original-href]');
 		Array.prototype.forEach.call(links, rewrite);
 	}
 
-	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', function () { rewriteAll(document); });
-	} else {
+	function setRef(id) {
+		ref = validID(id);
 		rewriteAll(document);
+	}
+
+	async function resolvePending(st, candidate) {
+		var verdict = await checkInvitation(st.id);
+		var current = readState();
+		if (!current || current.id !== st.id) {
+			if (current) setRef(current.id);
+			return;
+		}
+		if (verdict === true) {
+			writeState(st.id, 'valid', st.ts);
+			setRef(st.id);
+			return;
+		}
+		if (verdict === null) {
+			// Keep the pending invitation: a temporary error is not invalidity.
+			setRef(st.id);
+			return;
+		}
+		// Permanently invalid: only now may a later invitation become the first.
+		clearState();
+		if (candidate && candidate !== st.id) {
+			writeState(candidate, 'pending');
+			setRef(candidate);
+			var nextVerdict = await checkInvitation(candidate);
+			if (nextVerdict === true) {
+				writeState(candidate, 'valid');
+				setRef(candidate);
+			} else if (nextVerdict === false) {
+				clearState();
+				setRef('');
+			} else {
+				setRef(candidate);
+			}
+			return;
+		}
+		setRef('');
+	}
+
+	function boot() {
+		var candidate = urlReferralID();
+		var st = readState();
+		if (!st && candidate) {
+			writeState(candidate, 'pending');
+			st = readState();
+		}
+		if (!st) return;
+		setRef(st.id);
+		if (st.status === 'pending') resolvePending(st, candidate);
 	}
 
 	// Tilda can add or replace links after load. Rewrite again at click time so
@@ -116,5 +203,11 @@
 			});
 		});
 		observer.observe(document.documentElement, { childList: true, subtree: true });
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', boot);
+	} else {
+		boot();
 	}
 })();

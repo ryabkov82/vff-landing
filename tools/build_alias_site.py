@@ -27,6 +27,7 @@ VERIFICATION_NAME = "googlee4b3a31f9a174794.html"
 VERIFICATION_SOURCE = Path("tools/search-console") / VERIFICATION_NAME
 VERIFICATION_BODY = b"google-site-verification: googlee4b3a31f9a174794.html"
 REFERRAL_SNIPPET = b'<script src="/referral.js" defer></script>'
+ATTRIBUTION_SNIPPET = b'<script src="/attribution.js" defer></script>'
 
 
 def rewrite_bytes(data: bytes) -> bytes:
@@ -39,6 +40,16 @@ def inject_referral_script(data: bytes) -> bytes:
     if b"</body>" not in data:
         return data
     return data.replace(b"</body>", REFERRAL_SNIPPET + b"</body>", 1)
+
+
+def inject_attribution_script(data: bytes) -> bytes:
+    if b"</body>" not in data:
+        return data
+    return data.replace(b"</body>", ATTRIBUTION_SNIPPET + b"</body>", 1)
+
+
+def inject_scripts(data: bytes) -> bytes:
+    return inject_attribution_script(inject_referral_script(data))
 
 
 def build_alias_site(source: Path, output: Path) -> dict:
@@ -68,7 +79,7 @@ def build_alias_site(source: Path, output: Path) -> dict:
                 if count:
                     rewritten += 1
                     replacements += count
-                data = inject_referral_script(updated)
+                data = inject_scripts(updated)
             elif OLD_ORIGIN in data:
                 raise SystemExit(f"old origin is outside a text page: {src}")
             dest = output / relative_dir / name

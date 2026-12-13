@@ -13,11 +13,12 @@ from pathlib import Path
 from tools.build_alias_site import (
     OLD_ORIGIN,
     NEW_ORIGIN,
+    ATTRIBUTION_SNIPPET,
     REFERRAL_SNIPPET,
     VERIFICATION_BODY,
     VERIFICATION_NAME,
     build_alias_site,
-    inject_referral_script,
+    inject_scripts,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,10 +110,11 @@ class AliasSeoTest(unittest.TestCase):
                 continue
             source = ROOT / relative
             original = source.read_bytes()
-            expected = inject_referral_script(original.replace(OLD_ORIGIN, NEW_ORIGIN))
+            expected = inject_scripts(original.replace(OLD_ORIGIN, NEW_ORIGIN))
             self.assertEqual(built, expected)
             if relative.suffix.lower() == ".html" and b"</body>" in original:
                 self.assertEqual(built.count(REFERRAL_SNIPPET), 1, relative)
+                self.assertEqual(built.count(ATTRIBUTION_SNIPPET), 1, relative)
 
     def test_metadata_points_at_the_new_host_and_keeps_paths(self):
         pages = sorted(
@@ -196,6 +198,18 @@ class AliasSeoTest(unittest.TestCase):
             for marker in KEPT_MARKERS:
                 self.assertEqual(data.count(marker.encode()), original.count(marker.encode()), path)
 
+
+    def test_attribution_script_preserves_first_touch(self):
+        script = (ROOT / "attribution.js").read_text(encoding="utf-8")
+        self.assertIn("vff_attribution_v1", script)
+        self.assertIn("30 * 24 * 60 * 60 * 1000", script)
+        self.assertIn("utm_source", script)
+        self.assertIn("utm_content", script)
+        self.assertIn("utm_term", script)
+        self.assertIn("localStorage", script)
+        self.assertIn("storageOK = false", script)
+        self.assertIn("connect.vpn-for-friends.com", script)
+        self.assertIn("connect.friends-connect.club", script)
 
     def test_referral_script_uses_server_validation(self):
         script = (ROOT / "referral.js").read_text(encoding="utf-8")

@@ -46,7 +46,7 @@ else
 $(error ALIAS_DIR is fixed at /var/www/vff-landing.)
 endif
 
-.PHONY: guard build-alias dry-run dry-run-reserve dry-run-alias dry-run-alias-reserve dry-run-alias-both deploy deploy-reserve deploy-alias deploy-alias-reserve check check-alias check-seo
+.PHONY: guard build-alias dry-run dry-run-reserve dry-run-alias dry-run-alias-reserve dry-run-alias-both deploy deploy-reserve deploy-alias deploy-alias-reserve check check-alias check-seo check-attribution
 
 guard:
 	@test -f index.html || (echo "index.html not found. Run make from repo root"; exit 1)
@@ -57,7 +57,10 @@ guard:
 build-alias: guard
 	python3 tools/build_alias_site.py --source . --output $(BUILD_DIR)
 
-check-seo:
+check-attribution:
+	node --test tests/test_attribution.mjs
+
+check-seo: check-attribution
 	python3 -m unittest tests.test_alias_seo -v
 
 dry-run: guard
